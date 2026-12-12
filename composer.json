@@ -34,7 +34,7 @@
         "geocoder-php/common-http": "^4.6",
         "geocoder-php/photon-provider": "^0.10",
         "phpstan/extension-installer": "^1.4",
-        "phpstan/phpstan": "^2.1",
+        "phpstan/phpstan": "^2.4",
         "phpstan/phpstan-phpunit": "^2.0",
         "phpstan/phpstan-symfony": "^2.0.9",
         "phpunit/phpunit": "^11.5 || ^12.0 || ^13.0",

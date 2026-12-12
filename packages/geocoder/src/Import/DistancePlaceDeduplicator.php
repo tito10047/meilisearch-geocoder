@@ -47,7 +47,7 @@ final readonly class DistancePlaceDeduplicator implements PlaceDeduplicatorInter
             $kept[] = $place;
         }
 
-        return array_values($kept);
+        return $kept;
     }
 
     /**
