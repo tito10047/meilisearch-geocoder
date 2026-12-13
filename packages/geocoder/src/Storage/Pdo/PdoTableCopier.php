@@ -46,14 +46,16 @@ final readonly class PdoTableCopier
      * @return Build the build, in the tables $to
      *
      * @throws BuildNotFoundException when the source tables hold no build
-     * @throws RuntimeException       when reading or writing fails, the source tables are of another schema version, or the tables $to exist
+     * @throws RuntimeException       when reading or writing fails, the source tables are of a schema version this one does not read, or the tables $to exist
      */
     public function copy(\PDO $source, TableNames $from, TableNames $to): Build
     {
-        $build = (new PdoBuildStorage($source))->read($from)->withTables($to);
-        if (PdoSchema::VERSION !== $build->schemaVersion) {
-            throw new StorageException(\sprintf('The tables %s have the schema version %d; this version of the library reads only %d: import the dumps again.', $from->houseNumbers, $build->schemaVersion, PdoSchema::VERSION));
+        $read = (new PdoBuildStorage($source))->read($from);
+        if (!PdoSchema::isReadable($read->schemaVersion)) {
+            throw new StorageException(\sprintf('The tables %s have the schema version %d; this version of the library reads %d to %d: import the dumps again.', $from->houseNumbers, $read->schemaVersion, PdoSchema::OLDEST_READABLE_VERSION, PdoSchema::VERSION));
         }
+        // the tables $to are created by this version: an older build is upgraded on the way
+        $build = new Build($read->indexUid, $to, $read->startedAt, $read->settingsHash, PdoSchema::VERSION, $read->dumps);
 
         $this->storage->create($to);
         try {

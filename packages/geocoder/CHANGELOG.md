@@ -7,7 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A house written with the part of the town instead of its street is found: "Medvedzie 126/7"
+  (also "Medvedzie 126", "Medvedzie 126/7 Tvrdošín", "Tvrdošín Medvedzie 140") is the house 126/7
+  of the street Sídlisko in the part Medvedzie of Tvrdošín, whose data says `addr:street=Sídlisko`,
+  `addr:suburb=Medvedzie`. With a house number typed, the name of every place or street found (at
+  most three) is looked up as the suburb of the houses within 5 km of it
+  (`HouseNumberSuburbStoreInterface::findInSuburb()`, implemented by `PdoHouseNumberStore`, radius
+  `$suburbRadius`); their addresses go before that place or street, the conscription number before
+  the orientation number ("Medvedzie 126" is 126/7 before 254/126). Only houses that exist are
+  suggested, so of the two Medvedzie (Tvrdošín, Papradno) the one with the number wins. `Geocoder`
+  takes the new optional `$suburbHouseNumbers` and `$documents` (the street documents of those
+  houses); `GeocoderFactory::create()` passes both.
+- Schema version 3: the index `<house table>_suburb` on `(suburb, number, orientation)`.
+  `PdoSchema::OLDEST_READABLE_VERSION` (2) and `PdoSchema::isReadable()`.
+
 ### Changed
+
+- **Tables of schema 2 keep working without a new import**, only without the lookup by suburb
+  (`findInSuburb()` finds nothing on them rather than scan the whole table: it reads the version in
+  the metadata). An artifact or an export of schema 2 is installed or converted (before: refused)
+  and its tables are copied into tables of schema 3, with the new index; so is a build copied by
+  `PdoTableCopier`. A new import, or installing an artifact (even an old one) with this version,
+  gives the lookup.
+- The label of an address names the part of the town it lies in before the town, unless it is the
+  town or the street: "Sídlisko 126/7, Medvedzie, Tvrdošín, Slovensko", "Hlavná 12, Staré Mesto,
+  Košice, Slovensko". Places, streets and points of interest are labelled as before.
 
 - With a house number typed, the addresses go first: among the suggestions matching as many words,
   the addresses with the number typed (itself, or a part of "606/42"), then those with a number

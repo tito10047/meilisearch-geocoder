@@ -7,8 +7,10 @@ use Tito10047\Geocoder\Document\DocumentKind;
 use Tito10047\Geocoder\Exception\InvalidArgumentException;
 use Tito10047\Geocoder\HouseNumber\HouseNumber;
 use Tito10047\Geocoder\HouseNumber\HouseNumberStoreInterface;
+use Tito10047\Geocoder\HouseNumber\HouseNumberSuburbStoreInterface;
 use Tito10047\Geocoder\Name\NameCatalogInterface;
 use Tito10047\Geocoder\Search\Backend\BackendQuery;
+use Tito10047\Geocoder\Search\Backend\DocumentSourceInterface;
 use Tito10047\Geocoder\Search\Backend\SearchBackendInterface;
 use Tito10047\Geocoder\Search\Backend\SearchHit;
 use Tito10047\Geocoder\Search\Query\ParsedQuery;
@@ -36,8 +38,13 @@ use Tito10047\Geocoder\StreetKey;
  *     around the country name and the name itself (with at least one of those words, or the name
  *     alone when it was typed alone between commas), that literal reading is kept;
  *  3. with a house number, the matching numbers of every street found become addresses, put right
- *     before their street; when no street is found at all, the number is a part of the name
- *     ("Praha 11", "Wien 3") and the whole text is searched again;
+ *     before their street. The name of a place or a street found may also be the part of a town
+ *     the houses are written with instead of their street ("Medvedzie 126/7" is the house 126/7 of
+ *     the street Sídlisko in the part Medvedzie of Tvrdošín): the matching numbers of the houses of
+ *     that suburb around it become addresses too, put before that place or street (with a store of
+ *     the house numbers by suburb and a source of the street documents; see
+ *     HouseNumberSuburbStoreInterface). When neither a street nor such a house is found, the
+ *     number is a part of the name ("Praha 11", "Wien 3") and the whole text is searched again;
  *  4. every suggestion is named in the requested language (the translations of the document, the
  *     parts of towns, towns, counties and regions from the name catalog), labelled and given how
  *     many words of the searched text (without the house number, the postcode and the country) its
@@ -59,10 +66,19 @@ final readonly class Geocoder implements GeocoderInterface
     public const DEFAULT_RERANK_WINDOW = 15;
     private const MIN_LENGTH = 2;
 
+    /**
+     * The places and streets found whose name is looked up as a suburb, at most: one database
+     * query each, and the first ones found are those the text names.
+     */
+    private const MAX_SUBURB_LOOKUPS = 3;
+
     private SuggestionFactory $suggestions;
 
     /**
-     * @param positive-int $rerankWindow the number of documents fetched for the reranker when a country is preferred
+     * @param positive-int                         $rerankWindow       the number of documents fetched for the reranker when a country is preferred
+     * @param HouseNumberSuburbStoreInterface|null $suburbHouseNumbers the house numbers by the part of the town; without it (or the
+     *                                                                 documents) the houses are found by their street only
+     * @param DocumentSourceInterface|null         $documents          the street documents of the houses found by their suburb
      *
      * @throws InvalidArgumentException when the window is not positive
      */
@@ -75,6 +91,8 @@ final readonly class Geocoder implements GeocoderInterface
         private QueryParserInterface $parser = new QueryParser(),
         private int $rerankWindow = self::DEFAULT_RERANK_WINDOW,
         private NameNormalizerInterface $normalizer = new NameNormalizer(),
+        private ?HouseNumberSuburbStoreInterface $suburbHouseNumbers = null,
+        private ?DocumentSourceInterface $documents = null,
     ) {
         if ($rerankWindow < 1) {
             throw new InvalidArgumentException(\sprintf('The rerank window must be positive, %d given.', $rerankWindow));
@@ -93,15 +111,24 @@ final readonly class Geocoder implements GeocoderInterface
             return [];
         }
 
-        [$query, $hits] = $this->search($query, $options);
+        [$query, $hits, $suburbAddresses] = $this->search($query, $options);
 
         $candidates = [];
-        foreach ($hits as $hit) {
+        $addressIds = [];
+        foreach ($hits as $i => $hit) {
             $document = $hit->document;
             $suggestion = $this->suggestions->fromDocument($document, $options->language())->withMatch($hit->match());
+            $addresses = [];
             if (null !== $query->houseNumber && DocumentKind::Street === $document->kind) {
                 foreach ($this->addresses($document, $suggestion, $query->houseNumber, $options) as $address) {
-                    $candidates[] = new RankedSuggestion($address, $document->rank, $hit->matchingWords);
+                    $addresses[] = new RankedSuggestion($address, $document->rank, $hit->matchingWords);
+                }
+            }
+            foreach ([...$addresses, ...$suburbAddresses[$i] ?? []] as $address) {
+                // a house of a street found may be found by its suburb too
+                if (!isset($addressIds[$address->suggestion->id])) {
+                    $addressIds[$address->suggestion->id] = true;
+                    $candidates[] = $address;
                 }
             }
             $candidates[] = new RankedSuggestion($suggestion, $document->rank, $hit->matchingWords);
@@ -131,15 +158,16 @@ final readonly class Geocoder implements GeocoderInterface
     /**
      * The hits of the query, or of its literal reading when the country typed is a part of a name.
      *
-     * @return array{ParsedQuery, list<SearchHit>} the reading searched and its hits
+     * @return array{ParsedQuery, list<SearchHit>, array<int, list<RankedSuggestion>>} the reading searched, its hits and
+     *                                                                                 the addresses found by the suburb named by each hit
      */
     private function search(ParsedQuery $query, SearchOptions $options): array
     {
         $country = $query->country;
         if ($country instanceof RecognizedCountry) {
-            [$literal, $hits] = $this->searchReading($country->literal, $options);
-            if ($this->namesAPlace($country, $hits)) {
-                return [$literal, $hits];
+            $literal = $this->searchReading($country->literal, $options);
+            if ($this->namesAPlace($country, $literal[1])) {
+                return $literal;
             }
         }
 
@@ -147,23 +175,81 @@ final readonly class Geocoder implements GeocoderInterface
     }
 
     /**
-     * @return array{ParsedQuery, list<SearchHit>}
+     * @return array{ParsedQuery, list<SearchHit>, array<int, list<RankedSuggestion>>}
      */
     private function searchReading(ParsedQuery $query, SearchOptions $options): array
     {
         $countries = $this->countries($query, $options);
         if (null === $countries) {
-            return [$query, []];
+            return [$query, [], []];
         }
 
         $hits = $this->hits($query->text, $countries, $options);
-        if (null !== $query->houseNumber && !$this->hasStreet($hits)) {
-            // no street to take the number: it belongs to the name ("Praha 11", "Wien 3")
+        if (null === $query->houseNumber) {
+            return [$query, $hits, []];
+        }
+        $suburbAddresses = $this->suburbAddresses($hits, $query->houseNumber, $options);
+        if (!$this->hasStreet($hits) && [] === $suburbAddresses) {
+            // neither a street nor a part of a town to take the number: it belongs to the name ("Praha 11", "Wien 3")
             $query = $query->withoutHouseNumber();
-            $hits = $this->hits($query->text, $countries, $options);
+
+            return [$query, $this->hits($query->text, $countries, $options), []];
         }
 
-        return [$query, $hits];
+        return [$query, $hits, $suburbAddresses];
+    }
+
+    /**
+     * The houses of the parts of towns named like the places and streets found, around each of them,
+     * with the number typed: by the index of their hit. An address matched the searched text as the
+     * place or street naming its suburb did.
+     *
+     * @param list<SearchHit> $hits
+     *
+     * @return array<int, list<RankedSuggestion>>
+     */
+    private function suburbAddresses(array $hits, string $number, SearchOptions $options): array
+    {
+        if (null === $this->suburbHouseNumbers || null === $this->documents) {
+            return [];
+        }
+
+        $language = $options->language();
+        $addresses = [];
+        $looked = [];
+        /** @var array<string, Document|null> $streets */
+        $streets = [];
+        foreach ($hits as $i => $hit) {
+            $document = $hit->document;
+            if (DocumentKind::Poi === $document->kind) {
+                continue;
+            }
+            // the same name at the same place (a neighbourhood and its street of the same name) is looked up once
+            $key = $this->normalizer->normalize($document->name).'|'.round($document->coordinates->latitude, 2).'|'.round($document->coordinates->longitude, 2);
+            if (isset($looked[$key])) {
+                continue;
+            }
+            if (self::MAX_SUBURB_LOOKUPS === \count($looked)) {
+                break;
+            }
+            $looked[$key] = true;
+
+            foreach ($this->suburbHouseNumbers->findInSuburb($document->name, $number, $document->coordinates, $options->limit) as $houseNumber) {
+                $id = $houseNumber->streetKey->documentId();
+                if (!\array_key_exists($id, $streets)) {
+                    $streets[$id] = $this->documents->document($id);
+                }
+                $street = $streets[$id];
+                if (!$street instanceof Document) {
+                    // a street of an index built elsewhere
+                    continue;
+                }
+                $streetSuggestion = $this->suggestions->fromDocument($street, $language)->withMatch($hit->match());
+                $addresses[$i][] = new RankedSuggestion($this->suggestions->address($street, $streetSuggestion, $houseNumber, $language), $street->rank, $hit->matchingWords);
+            }
+        }
+
+        return $addresses;
     }
 
     /**

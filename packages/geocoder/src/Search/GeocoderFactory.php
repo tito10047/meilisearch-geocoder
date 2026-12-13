@@ -39,13 +39,18 @@ final class GeocoderFactory
     ): Geocoder {
         $catalog = new PdoNameCatalog($connection, $tables);
 
+        $backend = new MeilisearchSearchBackend($client, $indexUid);
+        $houseNumbers = new PdoHouseNumberStore($connection, $tables);
+
         return new Geocoder(
-            new MeilisearchSearchBackend($client, $indexUid),
-            new PdoHouseNumberStore($connection, $tables),
+            $backend,
+            $houseNumbers,
             $catalog,
             new Reranker($maxRankGap),
             new LabelFormatter($catalog),
             new QueryParser(new CatalogCountryRecognizer(new PdoCountryNameSource($connection, $tables))),
+            suburbHouseNumbers: $houseNumbers,
+            documents: $backend,
         );
     }
 

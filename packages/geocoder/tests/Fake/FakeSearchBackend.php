@@ -32,8 +32,9 @@ final class FakeSearchBackend implements SearchBackendInterface, DocumentSourceI
     /**
      * @param list<Document|SearchHit>                $hits       a document is a hit without the number of matching words
      * @param array<string, list<Document|SearchHit>> $hitsByText the hits of the searches of these texts
+     * @param list<Document>                          $documents  more documents read by id, never found by a search
      */
-    public function __construct(array $hits = [], array $hitsByText = [])
+    public function __construct(array $hits = [], array $hitsByText = [], private readonly array $documents = [])
     {
         $this->hits = $this->hits($hits);
         $this->hitsByText = array_map($this->hits(...), $hitsByText);
@@ -46,11 +47,17 @@ final class FakeSearchBackend implements SearchBackendInterface, DocumentSourceI
         return \array_slice($this->hitsByText[$query->text] ?? $this->hits, 0, $query->limit);
     }
 
+    /**
+     * @var list<string> the ids of the documents read
+     */
+    public array $documentReads = [];
+
     public function document(string $id): ?Document
     {
-        foreach ($this->hits as $hit) {
-            if ($hit->document->id === $id) {
-                return $hit->document;
+        $this->documentReads[] = $id;
+        foreach ([...array_map(static fn (SearchHit $hit): Document => $hit->document, $this->hits), ...$this->documents] as $document) {
+            if ($document->id === $id) {
+                return $document;
             }
         }
 

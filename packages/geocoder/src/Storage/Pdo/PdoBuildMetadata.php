@@ -21,7 +21,8 @@ use Tito10047\Geocoder\Storage\TableNames;
  */
 final readonly class PdoBuildMetadata
 {
-    private const SCHEMA_VERSION = 'schema_version';
+    /** The key of the schema version, read alone by the store of the house numbers. */
+    public const SCHEMA_VERSION = 'schema_version';
     private const INDEX_UID = 'index_uid';
     private const STARTED_AT = 'started_at';
     private const SETTINGS_HASH = 'settings_hash';

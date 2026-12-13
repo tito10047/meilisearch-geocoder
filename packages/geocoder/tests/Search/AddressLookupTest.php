@@ -41,7 +41,7 @@ final class AddressLookupTest extends TestCase
         $this->assertSame(Kind::Address, $address->kind);
         $this->assertSame('house', $address->type);
         $this->assertSame('Hlavná 606/42', $address->name);
-        $this->assertSame('Hlavná 606/42, Tvrdošín, SK', $address->label);
+        $this->assertSame('Hlavná 606/42, Medvedzie, Tvrdošín, SK', $address->label);
         $this->assertSame('Hlavná', $address->street);
         $this->assertSame('606/42', $address->houseNumber);
         $this->assertSame('Medvedzie', $address->suburb);
@@ -66,7 +66,7 @@ final class AddressLookupTest extends TestCase
 
         $address = $lookup->findByReference('7101722639', new SearchOptions(locale: 'hu_HU'));
 
-        $this->assertSame('Hlavná 606/42, Turdossin, Szlovákia', $address?->label);
+        $this->assertSame('Hlavná 606/42, Medvéd, Turdossin, Szlovákia', $address?->label);
         $this->assertSame('Medvéd', $address->suburb);
         $this->assertSame('Turdossini járás', $address->county);
     }

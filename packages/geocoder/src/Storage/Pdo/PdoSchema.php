@@ -22,10 +22,31 @@ final readonly class PdoSchema
      * of another version needs a new import.
      *
      * 2: the suburb and the reference of the house numbers.
+     * 3: the index of the house numbers by their suburb (HouseNumberSuburbStoreInterface).
      */
-    public const VERSION = 2;
+    public const VERSION = 3;
+
+    /**
+     * The oldest version whose tables are still read: version 2 has the same columns, only the
+     * index by suburb is missing. Its rows are copied or converted into tables of VERSION, and a
+     * database of it is searched without the lookup by suburb until it is imported again.
+     */
+    public const OLDEST_READABLE_VERSION = 2;
+
+    /**
+     * The first version whose house numbers have the index by suburb.
+     */
+    public const SUBURB_INDEX_VERSION = 3;
 
     private SqlDialectInterface $dialect;
+
+    /**
+     * Whether tables of the version can be read (copied, converted, searched) by this version.
+     */
+    public static function isReadable(int $version): bool
+    {
+        return $version >= self::OLDEST_READABLE_VERSION && $version <= self::VERSION;
+    }
 
     /**
      * @param SqlDialectInterface|null $dialect the dialect of the connection; chosen by its driver when null
@@ -66,6 +87,8 @@ final readonly class PdoSchema
             \sprintf('CREATE INDEX %1$s_number ON %1$s (street_key, number)', $tables->houseNumbers),
             \sprintf('CREATE INDEX %1$s_orientation ON %1$s (street_key, orientation)', $tables->houseNumbers),
             \sprintf('CREATE INDEX %1$s_reference ON %1$s (reference)', $tables->houseNumbers),
+            // the house numbers of a part of a town, typed instead of the street ("Medvedzie 126/7")
+            \sprintf('CREATE INDEX %1$s_suburb ON %1$s (suburb, number, orientation)', $tables->houseNumbers),
         ]);
     }
 

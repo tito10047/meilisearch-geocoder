@@ -7,6 +7,7 @@ use Tito10047\Geocoder\Exception\StorageException;
 use Tito10047\Geocoder\Import\Build;
 use Tito10047\Geocoder\Import\Exception\BuildNotFoundException;
 use Tito10047\Geocoder\Storage\Pdo\PdoBuildStorage;
+use Tito10047\Geocoder\Storage\Pdo\PdoSchema;
 use Tito10047\Geocoder\Storage\Pdo\PdoTableCopier;
 use Tito10047\Geocoder\Storage\Pdo\PdoTableReader;
 use Tito10047\Geocoder\Storage\TableNames;
@@ -70,6 +71,22 @@ final class PdoTableCopierTest extends TestCase
         $this->assertFalse((new PdoBuildStorage($target))->exists($this->to));
     }
 
+    public function testUpgradesTheTablesOfAnOlderReadableVersion(): void
+    {
+        $source = new \PDO('sqlite::memory:');
+        $build = Builds::store($source, $this->from);
+        $source->exec(\sprintf("UPDATE %s SET meta_value = '%d' WHERE meta_key = 'schema_version'", $this->from->metadata, PdoSchema::OLDEST_READABLE_VERSION));
+        $target = new \PDO('sqlite::memory:');
+
+        $copy = (new PdoTableCopier($target))->copy($source, $this->from, $this->to);
+
+        // the tables are created by this version, with all its indexes
+        $this->assertSame(PdoSchema::VERSION, $copy->schemaVersion);
+        $this->assertEquals($build->withTables($this->to), $copy);
+        $this->assertSame((string) PdoSchema::VERSION, Sql::value($target, "SELECT meta_value FROM m_1 WHERE meta_key = 'schema_version'"));
+        $this->assertSame('1', Sql::value($target, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'h_1_suburb'"));
+    }
+
     public function testDropsTheCopyWhenItFails(): void
     {
         $source = new \PDO('sqlite::memory:');
@@ -99,7 +116,7 @@ final class PdoTableCopierTest extends TestCase
         $targetReader = new PdoTableReader($target);
         $this->assertEquals(iterator_to_array($sourceReader->houseNumbers($this->from), false), iterator_to_array($targetReader->houseNumbers($this->to), false));
         $this->assertEquals(iterator_to_array($sourceReader->translations($this->from), false), iterator_to_array($targetReader->translations($this->to), false));
-        $this->assertSame('3', Sql::value($target, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'h_1'"));
+        $this->assertSame('4', Sql::value($target, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'h_1'"));
         // the source is detached
         $this->assertSame('1', Sql::value($target, 'SELECT COUNT(*) FROM pragma_database_list'));
     }

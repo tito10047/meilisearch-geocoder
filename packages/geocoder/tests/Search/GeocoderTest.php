@@ -36,6 +36,7 @@ use Tito10047\Geocoder\Tests\Fake\ReversingReranker;
 final class GeocoderTest extends TestCase
 {
     private const HLAVNA_KEY = 909109604356383787;
+    private const SIDLISKO_KEY = 116646547152604960;
 
     private const TRANSLATIONS = [
         'AT|country|AT|sk' => 'Rakúsko',
@@ -690,10 +691,145 @@ final class GeocoderTest extends TestCase
         $this->assertSame('Sever', $address->suburb);
         $this->assertSame('okres Košice I', $address->county);
         $this->assertSame('7101722639', $address->reference);
-        $this->assertSame('Hlavná 12, Košice, SK', $address->label);
+        $this->assertSame('Hlavná 12, Sever, Košice, SK', $address->label);
         $this->assertSame('Staré Mesto', $streetSuggestion->suburb);
         $this->assertSame('okres Košice I', $streetSuggestion->county);
         $this->assertNull($streetSuggestion->reference);
+    }
+
+    /**
+     * "Medvedzie 126/7": the house 126/7 of the street Sídlisko in the part Medvedzie of Tvrdošín,
+     * whose street document names the town as its suburb. Medvedzie is also a hamlet of Papradno.
+     */
+    #[DataProvider('provideSuburbTexts')]
+    public function testFindsAHouseByThePartOfTheTownWrittenInsteadOfItsStreet(string $text, string $expectedId): void
+    {
+        $backend = $this->medvedzie();
+
+        $suggestions = $this->suburbGeocoder($backend, $this->medvedzieHouses())->suggest($text, new SearchOptions(limit: 6, preferredCountry: 'SK'));
+
+        $this->assertSame($expectedId, $suggestions[0]->id);
+        $this->assertSame(Kind::Address, $suggestions[0]->kind);
+        $this->assertSame('Sídlisko', $suggestions[0]->street);
+        $this->assertSame('Medvedzie', $suggestions[0]->suburb);
+        $this->assertSame('Tvrdošín', $suggestions[0]->city);
+        $this->assertSame('Žilinský kraj', $suggestions[0]->region);
+        $this->assertTrue($suggestions[0]->isCompleteMatch());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function provideSuburbTexts(): iterable
+    {
+        yield 'whole number' => ['Medvedzie 126/7', 's'.self::SIDLISKO_KEY.'#126/7'];
+        // next to a part of a town the conscription number is written: 126/7 before 254/126
+        yield 'conscription number' => ['Medvedzie 126', 's'.self::SIDLISKO_KEY.'#126/7'];
+        yield 'another house' => ['Medvedzie 140', 's'.self::SIDLISKO_KEY.'#140/20'];
+    }
+
+    public function testLabelsTheHouseFoundByItsSuburbWithIt(): void
+    {
+        $suggestions = $this->suburbGeocoder($this->medvedzie(), $this->medvedzieHouses())->suggest('Medvedzie 126/7', new SearchOptions(locale: 'sk'));
+
+        $this->assertSame('Sídlisko 126/7', $suggestions[0]->name);
+        $this->assertSame('Sídlisko 126/7, Medvedzie, Tvrdošín, Slovensko', $suggestions[0]->label);
+    }
+
+    public function testLooksUpEveryNameAroundItsPlaceOnce(): void
+    {
+        $backend = $this->medvedzie();
+        $houseNumbers = $this->medvedzieHouses();
+
+        $this->suburbGeocoder($backend, $houseNumbers)->suggest('Medvedzie 126');
+
+        // the street Medvedzie lies at the neighbourhood Medvedzie; the hotel is not a part of a town;
+        // three names at most
+        $this->assertSame([['Medvedzie', '126'], ['Medvedzie', '126'], ['Sídlisko', '126']], $houseNumbers->suburbLookups);
+        // each street read once; Družstevná has no document
+        $this->assertSame(['s'.self::SIDLISKO_KEY, 's975492410156703723'], $backend->documentReads);
+    }
+
+    public function testFindsAHouseOfTheStreetFoundOnceAlsoByItsSuburb(): void
+    {
+        $sidlisko = Documents::create('s'.self::SIDLISKO_KEY, 'Sídlisko', 'SK', DocumentKind::Street, 'street', 25000, 'Tvrdošín', 'Žilinský kraj', suburb: 'Tvrdošín', coordinates: new Coordinates(49.3290, 19.5480));
+        $backend = new FakeSearchBackend([
+            new SearchHit(Documents::create('N1', 'Medvedzie', type: 'neighbourhood', rank: 30080, city: 'Tvrdošín', coordinates: new Coordinates(49.3304, 19.5459)), 1, 1),
+            new SearchHit($sidlisko, 1, 1),
+        ]);
+
+        $suggestions = $this->suburbGeocoder($backend, $this->medvedzieHouses())->suggest('Medvedzie 126/7');
+
+        $this->assertSame(['s'.self::SIDLISKO_KEY.'#126/7', 'N1', 's'.self::SIDLISKO_KEY], $this->ids($suggestions));
+    }
+
+    public function testKeepsTheNumberWhenOnlyAPartOfATownTakesIt(): void
+    {
+        $backend = new FakeSearchBackend(
+            [new SearchHit(Documents::create('N1', 'Medvedzie', type: 'neighbourhood', rank: 30080, city: 'Tvrdošín', coordinates: new Coordinates(49.3304, 19.5459)), 1, 1)],
+            documents: [$this->sidlisko()],
+        );
+
+        $suggestions = $this->suburbGeocoder($backend, $this->medvedzieHouses())->suggest('Medvedzie 140');
+
+        $this->assertSame(['Medvedzie'], array_map(static fn (BackendQuery $query): string => $query->text, $backend->queries));
+        $this->assertSame(['s'.self::SIDLISKO_KEY.'#140/20', 'N1'], $this->ids($suggestions));
+    }
+
+    public function testSearchesTheWholeTextWhenNoPartOfATownTakesTheNumber(): void
+    {
+        $backend = new FakeSearchBackend([Documents::create('R1', 'Praha 11', 'CZ', type: 'suburb')]);
+        $houseNumbers = new FakeHouseNumberStore();
+
+        $suggestions = $this->suburbGeocoder($backend, $houseNumbers)->suggest('Praha 11');
+
+        $this->assertSame([['Praha 11', '11']], $houseNumbers->suburbLookups);
+        $this->assertSame(['Praha', 'Praha 11'], array_map(static fn (BackendQuery $query): string => $query->text, $backend->queries));
+        $this->assertSame(['R1'], $this->ids($suggestions));
+    }
+
+    public function testDoesNotLookUpTheSuburbsWithoutAHouseNumber(): void
+    {
+        $houseNumbers = $this->medvedzieHouses();
+
+        $this->suburbGeocoder($this->medvedzie(), $houseNumbers)->suggest('Medvedzie');
+
+        $this->assertSame([], $houseNumbers->suburbLookups);
+    }
+
+    private function medvedzie(): FakeSearchBackend
+    {
+        return new FakeSearchBackend([
+            new SearchHit(Documents::create('N2', 'Medvedzie', type: 'hamlet', rank: 30133, city: 'Papradno', coordinates: new Coordinates(49.2555, 18.3987)), 1, 1),
+            new SearchHit(Documents::create('W1', 'Medvedzie', kind: DocumentKind::Poi, type: 'hotel', rank: 30000, city: 'Tvrdošín', coordinates: new Coordinates(49.3304, 19.5459)), 1, 1),
+            new SearchHit(Documents::create('N1', 'Medvedzie', type: 'neighbourhood', rank: 30080, city: 'Tvrdošín', suburb: 'Tvrdošín', coordinates: new Coordinates(49.3304, 19.5459)), 1, 1),
+            new SearchHit(Documents::create('s131840818637084386', 'Medvedzie', kind: DocumentKind::Street, type: 'street', rank: 25000, city: 'Tvrdošín', suburb: 'Tvrdošín', coordinates: new Coordinates(49.3262, 19.5465)), 1, 1),
+            new SearchHit(Documents::create('s842377906733890525', 'Sídlisko', kind: DocumentKind::Street, type: 'street', rank: 25000, city: 'Tvrdošín-Medvedzie', suburb: 'Medvedzie', coordinates: new Coordinates(49.3298, 19.5522)), 1, 1),
+            new SearchHit(Documents::create('N3', 'Medvedie', type: 'village', rank: 50489, city: 'Medvedie', coordinates: new Coordinates(49.3985, 21.6403)), 1, 1),
+        ], documents: [$this->sidlisko()]);
+    }
+
+    private function sidlisko(): Document
+    {
+        return Documents::create('s'.self::SIDLISKO_KEY, 'Sídlisko', 'SK', DocumentKind::Street, 'street', 25000, 'Tvrdošín', 'Žilinský kraj', suburb: 'Tvrdošín', coordinates: new Coordinates(49.3290, 19.5480));
+    }
+
+    private function medvedzieHouses(): FakeHouseNumberStore
+    {
+        return new FakeHouseNumberStore([
+            new HouseNumber(new StreetKey(self::SIDLISKO_KEY), '126/7', '027 44', new Coordinates(49.3293, 19.5479), 'Medvedzie', '8041979'),
+            new HouseNumber(new StreetKey(self::SIDLISKO_KEY), '140/20', '027 44', new Coordinates(49.3270, 19.5500), 'Medvedzie'),
+            // Družstevná, without a document here
+            new HouseNumber(new StreetKey(975492410156703723), '308/126', '027 44', new Coordinates(49.3280, 19.5490), 'Medvedzie'),
+            new HouseNumber(new StreetKey(131840818637084386), '147/28', '027 44', new Coordinates(49.3263, 19.5466), 'Medvedzie'),
+        ]);
+    }
+
+    private function suburbGeocoder(FakeSearchBackend $backend, FakeHouseNumberStore $houseNumbers): Geocoder
+    {
+        $catalog = new FakeNameCatalog(self::TRANSLATIONS);
+
+        return new Geocoder($backend, $houseNumbers, $catalog, new Reranker(), new LabelFormatter($catalog), suburbHouseNumbers: $houseNumbers, documents: $backend);
     }
 
     private function geocoder(FakeSearchBackend $backend, ?FakeHouseNumberStore $houseNumbers = null, ?RerankerInterface $reranker = null): Geocoder

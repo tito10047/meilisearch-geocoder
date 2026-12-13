@@ -27,7 +27,8 @@ final class Documents
         ?string $postcode = null,
         string $suburb = '',
         string $county = '',
+        ?Coordinates $coordinates = null,
     ): Document {
-        return new Document($id, $kind, $type, $name, [$name], [], $namesI18n, $city, $region, $countryCode, $postcode, new Coordinates(48.0, 17.0), $rank, $suburb, $county);
+        return new Document($id, $kind, $type, $name, [$name], [], $namesI18n, $city, $region, $countryCode, $postcode, $coordinates ?? new Coordinates(48.0, 17.0), $rank, $suburb, $county);
     }
 }

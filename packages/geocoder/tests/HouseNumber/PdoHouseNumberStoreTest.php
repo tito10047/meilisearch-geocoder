@@ -5,10 +5,12 @@ namespace Tito10047\Geocoder\Tests\HouseNumber;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
+use Tito10047\Geocoder\Coordinates;
 use Tito10047\Geocoder\Exception\GeocoderUnavailableException;
 use Tito10047\Geocoder\Exception\InvalidArgumentException;
 use Tito10047\Geocoder\HouseNumber\HouseNumber;
 use Tito10047\Geocoder\HouseNumber\PdoHouseNumberStore;
+use Tito10047\Geocoder\Storage\Pdo\PdoSchema;
 use Tito10047\Geocoder\Storage\TableNames;
 use Tito10047\Geocoder\StreetKey;
 
@@ -101,6 +103,91 @@ final class PdoHouseNumberStoreTest extends TestCase
         $this->assertNull($other->reference);
     }
 
+    /**
+     * @param positive-int $limit
+     * @param list<string> $expected the street keys and the numbers
+     */
+    #[DataProvider('provideSuburbLookups')]
+    public function testFindsInTheSuburb(string $suburb, string $number, Coordinates $near, int $limit, array $expected): void
+    {
+        $this->addSuburb();
+
+        $found = (new PdoHouseNumberStore($this->connection))->findInSuburb($suburb, $number, $near, $limit);
+
+        $this->assertSame($expected, array_map(static fn (HouseNumber $houseNumber): string => $houseNumber->streetKey->value.' '.$houseNumber->number, $found));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, Coordinates, positive-int, list<string>}>
+     */
+    public static function provideSuburbLookups(): iterable
+    {
+        $medvedzie = new Coordinates(49.3304, 19.5459);
+
+        yield 'exact, conscription, orientation, then prefixes, of every street' => ['Medvedzie', '126', $medvedzie, 10, ['7 126', '5 126/7', '6 254/126', '5 1260']];
+        yield 'the whole number' => ['Medvedzie', '126/7', $medvedzie, 10, ['5 126/7']];
+        yield 'limit' => ['Medvedzie', '126', $medvedzie, 2, ['7 126', '5 126/7']];
+        yield 'case-insensitive number' => ['Medvedzie', '12A', $medvedzie, 10, ['5 12a']];
+        yield 'the suburb compared exactly' => ['medvedzie', '126', $medvedzie, 10, []];
+        yield 'only around the point' => ['Medvedzie', '126', new Coordinates(49.2555, 18.3987), 10, ['8 126/1']];
+        yield 'within the radius east and west' => ['Medvedzie', '126', new Coordinates(49.3304, 19.5459 + 0.06), 10, ['7 126', '5 126/7', '6 254/126', '5 1260']];
+        yield 'nothing' => ['Medvedzie', '9', $medvedzie, 10, []];
+        yield 'blank number' => ['Medvedzie', ' ', $medvedzie, 10, []];
+        yield 'blank suburb' => [' ', '126', $medvedzie, 10, []];
+    }
+
+    public function testFindsTheSameNumberOnceOnEachStreet(): void
+    {
+        $this->addSuburb();
+        $this->connection->exec("INSERT INTO geo_house (street_key, number, orientation, lat, lon, suburb) VALUES (5, '126/7', '7', 49.3293, 19.5479, 'Medvedzie')");
+
+        $found = (new PdoHouseNumberStore($this->connection))->findInSuburb('Medvedzie', '126/7', new Coordinates(49.3304, 19.5459), 10);
+
+        $this->assertCount(1, $found);
+        $this->assertSame('Medvedzie', $found[0]->suburb);
+        $this->assertSame('7', $found[0]->orientation);
+    }
+
+    public function testFindsNothingInTablesWithoutTheIndexBySuburb(): void
+    {
+        $this->addSuburb();
+        $this->connection->exec(\sprintf("UPDATE geo_meta SET meta_value = '%d' WHERE meta_key = 'schema_version'", PdoSchema::SUBURB_INDEX_VERSION - 1));
+
+        $this->assertSame([], (new PdoHouseNumberStore($this->connection))->findInSuburb('Medvedzie', '126', new Coordinates(49.3304, 19.5459), 10));
+    }
+
+    public function testFindsNothingInTablesWithoutMetadata(): void
+    {
+        $this->addSuburb();
+
+        $this->assertSame([], (new PdoHouseNumberStore($this->connection, new TableNames(metadata: 'missing_meta')))->findInSuburb('Medvedzie', '126', new Coordinates(49.3304, 19.5459), 10));
+    }
+
+    public function testLooksInTheRadiusGiven(): void
+    {
+        $this->addSuburb();
+        $store = new PdoHouseNumberStore($this->connection, suburbRadius: 100);
+
+        // 126/7 lies 190 m from the point
+        $this->assertSame([], $store->findInSuburb('Medvedzie', '126/7', new Coordinates(49.3304, 19.5459), 10));
+        $this->assertCount(1, $store->findInSuburb('Medvedzie', '126/7', new Coordinates(49.3293, 19.5479), 10));
+    }
+
+    public function testRejectsAZeroRadius(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        new PdoHouseNumberStore($this->connection, suburbRadius: 0);
+    }
+
+    public function testRejectsAZeroLimitInTheSuburb(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        /* @phpstan-ignore argument.type */
+        (new PdoHouseNumberStore($this->connection))->findInSuburb('Medvedzie', '126', new Coordinates(49.0, 19.0), 0);
+    }
+
     public function testFindsByReference(): void
     {
         $store = new PdoHouseNumberStore($this->connection);
@@ -183,6 +270,28 @@ final class PdoHouseNumberStoreTest extends TestCase
         $this->expectException(GeocoderUnavailableException::class);
 
         (new PdoHouseNumberStore($this->connection))->find(new StreetKey(7), '1', 5);
+    }
+
+    /**
+     * The houses of the part Medvedzie of Tvrdošín on several streets, one of a Medvedzie 125 km
+     * away, one of another suburb, and the metadata of tables with the index by suburb.
+     */
+    private function addSuburb(): void
+    {
+        $this->connection->exec(\sprintf('CREATE INDEX geo_house_suburb ON geo_house (suburb, number, orientation); CREATE TABLE geo_meta (meta_key VARCHAR(64) NOT NULL PRIMARY KEY, meta_value TEXT NOT NULL);'
+            ." INSERT INTO geo_meta VALUES ('schema_version', '%d')", PdoSchema::VERSION));
+        $insert = $this->connection->prepare('INSERT INTO geo_house (street_key, number, orientation, postcode, lat, lon, suburb) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        foreach ([
+            [5, '126/7', '7', '027 44', 49.3293, 19.5479, 'Medvedzie'],
+            [5, '1260', null, '027 44', 49.3290, 19.5470, 'Medvedzie'],
+            [5, '12a', null, '027 44', 49.3291, 19.5471, 'Medvedzie'],
+            [6, '254/126', '126', '027 44', 49.3280, 19.5490, 'Medvedzie'],
+            [7, '126', null, '027 44', 49.3300, 19.5460, 'Medvedzie'],
+            [8, '126/1', '1', '018 13', 49.2556, 18.3990, 'Medvedzie'],
+            [9, '126', null, '027 44', 49.3300, 19.5460, 'Tvrdošín'],
+        ] as $row) {
+            $insert->execute($row);
+        }
     }
 
     private function createTable(string $table): void

@@ -64,7 +64,7 @@ final class ImporterTest extends TestCase
         $this->assertCount(21, $this->indexes->writers[self::BUILD]->documents);
         $this->assertSame('134', $this->value('SELECT COUNT(*) FROM geo_house_20261023120000'));
         $this->assertGreaterThan(0, (int) $this->value('SELECT COUNT(*) FROM geo_name_20261023120000'));
-        $this->assertSame('3', $this->value("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'geo_house_20261023120000'"));
+        $this->assertSame('4', $this->value("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'geo_house_20261023120000'"));
         $this->assertEquals($build, $this->storage->read($build->tables));
         $this->assertNotSame([], $progress->calls);
 

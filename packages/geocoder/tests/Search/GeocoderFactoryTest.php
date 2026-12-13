@@ -55,7 +55,7 @@ final class GeocoderFactoryTest extends TestCase
         $this->assertInstanceOf(Suggestion::class, $address);
         $this->assertSame('/indexes/geo_live/documents/s909109604356383787', $http->requests[0]->getUri()->getPath());
         $this->assertSame('s909109604356383787#9/12', $address->id);
-        $this->assertSame('Hlavná 9/12, Košice, SK', $address->label);
+        $this->assertSame('Hlavná 9/12, Staré Mesto, Košice, SK', $address->label);
         $this->assertSame('Staré Mesto', $address->suburb);
         $this->assertSame('okres Košice I', $address->county);
         $this->assertSame('7101722639', $address->reference);

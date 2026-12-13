@@ -2,6 +2,7 @@
 
 namespace Tito10047\Geocoder\Tests\Storage\Pdo;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tito10047\Geocoder\Exception\InvalidArgumentException;
 use Tito10047\Geocoder\Exception\StorageException;
@@ -36,6 +37,27 @@ final class PdoSchemaTest extends TestCase
         $this->assertContains('geo_house_build_number', $indexes);
         $this->assertContains('geo_house_build_orientation', $indexes);
         $this->assertContains('geo_house_build_reference', $indexes);
+        $this->assertContains('geo_house_build_suburb', $indexes);
+        $plan = $this->pdo->query("EXPLAIN QUERY PLAN SELECT number FROM geo_house_build WHERE suburb = 'Medvedzie' AND number LIKE '126%'");
+        $this->assertInstanceOf(\PDOStatement::class, $plan);
+        $this->assertStringContainsString('geo_house_build_suburb', implode(' ', $plan->fetchAll(\PDO::FETCH_COLUMN, 3)));
+    }
+
+    #[DataProvider('provideVersions')]
+    public function testReadsTheTablesOfTheVersionsWithTheSameColumns(int $version, bool $expected): void
+    {
+        $this->assertSame($expected, PdoSchema::isReadable($version));
+    }
+
+    /**
+     * @return iterable<string, array{int, bool}>
+     */
+    public static function provideVersions(): iterable
+    {
+        yield 'without the suburb and the reference' => [1, false];
+        yield 'without the index by suburb' => [2, true];
+        yield 'current' => [PdoSchema::VERSION, true];
+        yield 'newer' => [PdoSchema::VERSION + 1, false];
     }
 
     public function testTheTranslationsHaveAPrimaryKey(): void

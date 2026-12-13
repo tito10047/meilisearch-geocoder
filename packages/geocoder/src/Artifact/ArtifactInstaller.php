@@ -98,8 +98,8 @@ final readonly class ArtifactInstaller implements ArtifactInstallerInterface
         if ($manifest->meilisearchVersion !== $this->meilisearchVersion) {
             throw new ArtifactException(\sprintf('The snapshot of the artifact is of Meilisearch %s; the instance is %s, and Meilisearch loads only snapshots of its own version.', $manifest->meilisearchVersion, $this->meilisearchVersion));
         }
-        if (PdoSchema::VERSION !== $manifest->schemaVersion) {
-            throw new ArtifactException(\sprintf('The tables of the artifact have the schema version %d; this version of the library uses %d: build the artifact again.', $manifest->schemaVersion, PdoSchema::VERSION));
+        if (!PdoSchema::isReadable($manifest->schemaVersion)) {
+            throw new ArtifactException(\sprintf('The tables of the artifact have the schema version %d; this version of the library reads %d to %d: build the artifact again.', $manifest->schemaVersion, PdoSchema::OLDEST_READABLE_VERSION, PdoSchema::VERSION));
         }
         if ($manifest->liveUid !== $this->naming->liveUid()) {
             throw new ArtifactException(\sprintf('The index of the artifact is %s, the application searches %s.', $manifest->liveUid, $this->naming->liveUid()));

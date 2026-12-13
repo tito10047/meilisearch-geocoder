@@ -60,7 +60,7 @@ final class SuggestionFactoryTest extends TestCase
         $this->assertSame(Kind::Address, $address->kind);
         $this->assertSame(SuggestionFactory::ADDRESS_TYPE, $address->type);
         $this->assertSame('Fő utca 606/42', $address->name);
-        $this->assertSame('Fő utca 606/42, Kassa, Szlovákia', $address->label);
+        $this->assertSame('Fő utca 606/42, Észak, Kassa, Szlovákia', $address->label);
         $this->assertSame('Észak', $address->suburb);
         $this->assertSame('Kassai I. járás', $address->county);
         $this->assertSame('040 01', $address->postcode);

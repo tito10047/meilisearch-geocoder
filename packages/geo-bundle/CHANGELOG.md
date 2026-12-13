@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `geo.geocoder.house_number_store` is also aliased as `HouseNumberSuburbStoreInterface`, and the
+  geocoder gets it with the search backend as the source of the street documents: a house written
+  with the part of the town instead of its street ("Medvedzie 126/7") is found once the house
+  numbers have the index by suburb (schema 3: a new import, or `geo:artifact:install`).
+
 ## [0.3.1] - 2026-10-23
 
 ### Added

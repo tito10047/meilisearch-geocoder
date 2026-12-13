@@ -121,6 +121,7 @@ CREATE TABLE geo_house (street_key BIGINT NOT NULL, number TEXT NOT NULL, orient
                         postcode TEXT NULL, lat REAL NOT NULL, lon REAL NOT NULL);   -- 44 mil. riadkov, ~2,9 GB
 CREATE INDEX geo_house_number ON geo_house (street_key, number);
 CREATE INDEX geo_house_orientation ON geo_house (street_key, orientation);          -- "606/42" → orientation "42"
+CREATE INDEX geo_house_suburb ON geo_house (suburb, number, orientation);           -- schéma 3: "Medvedzie 126/7" (časť obce namiesto ulice)
 
 CREATE TABLE geo_name (cc TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,    -- kind: city | region | country
                        lang TEXT NOT NULL, translation TEXT NOT NULL);              -- ~45 600 riadkov

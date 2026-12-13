@@ -69,8 +69,8 @@ final readonly class FileExportConverter implements ConverterInterface
         } catch (BuildNotFoundException $exception) {
             throw new InvalidArgumentException(\sprintf('"%s" is not a complete export: %s', $dump, $exception->getMessage()), 0, $exception);
         }
-        if (PdoSchema::VERSION !== $build->schemaVersion) {
-            throw new InvalidArgumentException(\sprintf('The export "%s" has the schema version %d; this version of the library reads only %d: export the dumps again.', $dump, $build->schemaVersion, PdoSchema::VERSION));
+        if (!PdoSchema::isReadable($build->schemaVersion)) {
+            throw new InvalidArgumentException(\sprintf('The export "%s" has the schema version %d; this version of the library reads %d to %d: export the dumps again.', $dump, $build->schemaVersion, PdoSchema::OLDEST_READABLE_VERSION, PdoSchema::VERSION));
         }
 
         $counts = ['places' => 0, 'streets' => 0, 'pois' => 0, 'houseNumbers' => 0];

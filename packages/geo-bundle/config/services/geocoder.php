@@ -10,6 +10,7 @@ use Tito10047\GeoBundle\Geocoder\GeocoderServiceFactory;
 use Tito10047\GeoBundle\Http\HttpClientFactory;
 use Tito10047\Geocoder\HouseNumber\HouseNumberReferenceStoreInterface;
 use Tito10047\Geocoder\HouseNumber\HouseNumberStoreInterface;
+use Tito10047\Geocoder\HouseNumber\HouseNumberSuburbStoreInterface;
 use Tito10047\Geocoder\HouseNumber\PdoHouseNumberStore;
 use Tito10047\Geocoder\Import\SelectionRules;
 use Tito10047\Geocoder\Index\IndexingOptions;
@@ -109,6 +110,7 @@ return static function (ContainerConfigurator $container): void {
             ->args([service('geo.geocoder.connection'), service('geo.geocoder.tables')])
         ->alias(HouseNumberStoreInterface::class, 'geo.geocoder.house_number_store')
         ->alias(HouseNumberReferenceStoreInterface::class, 'geo.geocoder.house_number_store')
+        ->alias(HouseNumberSuburbStoreInterface::class, 'geo.geocoder.house_number_store')
 
         // remembers translations: forgotten between the requests of a long-running worker, and after a publication
         ->set('geo.geocoder.name_catalog', PdoNameCatalog::class)
@@ -153,6 +155,9 @@ return static function (ContainerConfigurator $container): void {
                 service('geo.geocoder.query_parser'),
                 abstract_arg('rerank window'),
                 service('geo.geocoder.name_normalizer'),
+                // the houses written with the part of the town instead of the street ("Medvedzie 126/7")
+                service('geo.geocoder.house_number_store'),
+                service('geo.geocoder.search_backend'),
             ])
         ->set('geo.geocoder', GeocoderInterface::class)
             ->factory(GeocoderServiceFactory::geocoder(...))
