@@ -199,9 +199,9 @@ final class GeocoderTest extends TestCase
 
         $this->assertSame('Hlavná Košice', $backend->queries[0]->text);
         $this->assertSame([[self::HLAVNA_KEY, '12', 10], [12, '12', 10]], $houseNumbers->lookups);
-        $this->assertSame(['R1', 's'.self::HLAVNA_KEY.'#12/18', 's'.self::HLAVNA_KEY.'#120/7', 's'.self::HLAVNA_KEY, 's12'], $this->ids($suggestions));
+        $this->assertSame(['s'.self::HLAVNA_KEY.'#12/18', 's'.self::HLAVNA_KEY.'#120/7', 'R1', 's'.self::HLAVNA_KEY, 's12'], $this->ids($suggestions));
 
-        $address = $suggestions[1];
+        $address = $suggestions[0];
         $this->assertSame(Kind::Address, $address->kind);
         $this->assertSame('house', $address->type);
         $this->assertSame('Hlavná 12/18', $address->name);
@@ -214,7 +214,94 @@ final class GeocoderTest extends TestCase
         $this->assertEquals(new Coordinates(48.72, 21.25), $address->coordinates);
         $this->assertSame('SK', $address->countryCode);
 
-        $this->assertSame('094 01', $suggestions[2]->postcode, 'The postcode of the street when the house has none.');
+        $this->assertSame('094 01', $suggestions[1]->postcode, 'The postcode of the street when the house has none.');
+    }
+
+    /**
+     * "SNP 794, Belá": the streets of the same name in other towns do not push the house typed out
+     * of the suggestions; the reranker gathers the streets of the same name, the addresses go first.
+     */
+    public function testPutsTheAddressesWithTheTypedNumberFirst(): void
+    {
+        $backend = new FakeSearchBackend([
+            new SearchHit(Documents::create('s1', 'SNP', 'SK', DocumentKind::Street, 'street', 25000, 'Belá nad Cirochou'), 2, 2),
+            new SearchHit(Documents::create('s'.self::HLAVNA_KEY, 'SNP', 'SK', DocumentKind::Street, 'street', 25000, 'Belá'), 2, 2),
+            new SearchHit(Documents::create('s3', 'SNP', 'SK', DocumentKind::Street, 'street', 25000, 'Hraň'), 1, 2),
+            new SearchHit(Documents::create('s4', 'SNP', 'SK', DocumentKind::Street, 'street', 25000, 'Sečovce'), 1, 2),
+        ]);
+        $houseNumbers = new FakeHouseNumberStore([$this->houseNumber('794/241', null)]);
+
+        $suggestions = $this->geocoder($backend, $houseNumbers)->suggest('SNP 794, Belá', new SearchOptions(limit: 3, preferredCountry: 'SK', countries: ['SK'], kinds: [Kind::Address, Kind::Street]));
+
+        $this->assertSame(['s'.self::HLAVNA_KEY.'#794/241', 's1', 's'.self::HLAVNA_KEY], $this->ids($suggestions));
+    }
+
+    /**
+     * "Raková 1782": a village without streets (its houses on a street named after it) behind the
+     * streets of the same name in other towns.
+     */
+    public function testPutsTheAddressOfAVillageBeforeTheStreetsOfTheSameName(): void
+    {
+        $backend = new FakeSearchBackend([
+            new SearchHit(Documents::create('s1', 'Raková', 'SK', DocumentKind::Street, 'street', 25000, 'Zubrohlava'), 1, 1),
+            new SearchHit(Documents::create('s2', 'Raková', 'SK', DocumentKind::Street, 'street', 25000, 'Pezinok'), 1, 1),
+            new SearchHit(Documents::create('s'.self::HLAVNA_KEY, 'Raková', 'SK', DocumentKind::Street, 'street', 25000, 'Raková'), 1, 1),
+        ]);
+        $houseNumbers = new FakeHouseNumberStore([$this->houseNumber('1782', null)]);
+
+        $suggestions = $this->geocoder($backend, $houseNumbers)->suggest('Raková 1782', new SearchOptions(limit: 2, preferredCountry: 'SK'));
+
+        $this->assertSame(['s'.self::HLAVNA_KEY.'#1782', 's1'], $this->ids($suggestions));
+    }
+
+    /**
+     * The number typed itself (or its orientation or conscription part) before the numbers only
+     * starting with it, whichever street they are on; within each, the order of the search.
+     */
+    public function testPutsTheExactNumbersBeforeTheNumbersStartingWithIt(): void
+    {
+        $other = 404404404404404404;
+        $backend = new FakeSearchBackend([
+            new SearchHit($this->hlavna(), 1, 1),
+            new SearchHit(Documents::create('s'.$other, 'Hlavná', 'SK', DocumentKind::Street, 'street', 25000, 'Martin'), 1, 1),
+        ]);
+        $houseNumbers = new FakeHouseNumberStore([
+            $this->houseNumber('120', null),
+            new HouseNumber(new StreetKey($other), '12/3', null, new Coordinates(49.06, 18.92)),
+            new HouseNumber(new StreetKey($other), '121', null, new Coordinates(49.06, 18.92)),
+        ]);
+
+        $suggestions = $this->geocoder($backend, $houseNumbers)->suggest('Hlavná 12', new SearchOptions(limit: 10));
+
+        $this->assertSame(['s'.$other.'#12/3', 's'.self::HLAVNA_KEY.'#120', 's'.$other.'#121', 's'.self::HLAVNA_KEY, 's'.$other], $this->ids($suggestions));
+    }
+
+    /**
+     * "Hlavná 12 Žilina": the Hlavná of Žilina without the number 12 stays before the house 12 of
+     * a Hlavná elsewhere, which matched fewer words of the text.
+     */
+    public function testDoesNotPutAnAddressBeforeABetterMatch(): void
+    {
+        $other = 404404404404404404;
+        $backend = new FakeSearchBackend([
+            new SearchHit(Documents::create('s1', 'Hlavná', 'SK', DocumentKind::Street, 'street', 25000, 'Žilina'), 2, 2),
+            new SearchHit(Documents::create('s'.$other, 'Hlavná', 'SK', DocumentKind::Street, 'street', 25000, 'Martin'), 1, 2),
+        ]);
+        $houseNumbers = new FakeHouseNumberStore([new HouseNumber(new StreetKey($other), '12', null, new Coordinates(49.06, 18.92))]);
+
+        $suggestions = $this->geocoder($backend, $houseNumbers)->suggest('Hlavná 12 Žilina', new SearchOptions(preferredCountry: 'SK'));
+
+        $this->assertSame(['s1', 's'.$other.'#12', 's'.$other], $this->ids($suggestions));
+    }
+
+    public function testLeavesTheOrderWithoutAHouseNumber(): void
+    {
+        $backend = new FakeSearchBackend([
+            new SearchHit(Documents::create('s1', 'Hlavná', 'SK', DocumentKind::Street, 'street', 25000, 'Martin'), 1, 2),
+            new SearchHit(Documents::create('R1', 'Žilina', type: 'city'), 2, 2),
+        ]);
+
+        $this->assertSame(['s1', 'R1'], $this->ids($this->geocoder($backend)->suggest('Hlavná Žilina')));
     }
 
     public function testSearchesTheWholeTextWhenNoStreetTakesTheNumber(): void
@@ -296,7 +383,7 @@ final class GeocoderTest extends TestCase
     public static function provideKinds(): iterable
     {
         $street = 's'.self::HLAVNA_KEY;
-        yield 'all' => [[], ['R1', $street.'#12', $street, 'W1']];
+        yield 'all' => [[], [$street.'#12', 'R1', $street, 'W1']];
         yield 'places' => [[Kind::Place], ['R1']];
         yield 'streets' => [[Kind::Street], [$street]];
         yield 'addresses keep their streets' => [[Kind::Address], [$street.'#12', $street]];

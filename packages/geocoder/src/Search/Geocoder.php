@@ -43,9 +43,16 @@ use Tito10047\Geocoder\StreetKey;
  *     many words of the searched text (without the house number, the postcode and the country) its
  *     document matched; an address matched as its street;
  *  5. the reranker reorders them (knowing the ranks of their documents); with
- *     SearchOptions::$completeMatchesOnly the partial matches are dropped then, and the first
- *     $limit are returned. The search engine ranks the documents matching more words first, so
- *     the complete matches are among the $limit (or $rerankWindow) documents fetched.
+ *     SearchOptions::$completeMatchesOnly the partial matches are dropped then;
+ *  6. with a house number, the addresses go first: among the suggestions matching as many words,
+ *     the addresses with the number typed (itself, or the orientation or conscription part of
+ *     "606/42"), then those with a number starting with it, then the rest, each in the order so
+ *     far. A house typed is what was asked for, and the streets of the same name in other towns
+ *     ("SNP", "Hlavná", or the street named after a village without streets) would otherwise push
+ *     it out of the first $limit. A suggestion matching fewer words never goes before one
+ *     matching more: "Hlavná 12 Žilina" keeps the Hlavná of Žilina before a house 12 elsewhere;
+ *  7. the first $limit are returned. The search engine ranks the documents matching more words
+ *     first, so the complete matches are among the $limit (or $rerankWindow) documents fetched.
  */
 final readonly class Geocoder implements GeocoderInterface
 {
@@ -104,7 +111,10 @@ final readonly class Geocoder implements GeocoderInterface
 
         $reranked = $this->reranker->rerank($candidates, $options);
         if ($options->completeMatchesOnly) {
-            $reranked = array_filter($reranked, static fn (RankedSuggestion $candidate): bool => $candidate->suggestion->isCompleteMatch());
+            $reranked = array_values(array_filter($reranked, static fn (RankedSuggestion $candidate): bool => $candidate->suggestion->isCompleteMatch()));
+        }
+        if (null !== $query->houseNumber) {
+            $reranked = self::addressesFirst($reranked, $query->houseNumber);
         }
 
         return array_map(static fn (RankedSuggestion $candidate): Suggestion => $candidate->suggestion, \array_slice($reranked, 0, $options->limit));
@@ -262,6 +272,34 @@ final readonly class Geocoder implements GeocoderInterface
             fn (HouseNumber $houseNumber): Suggestion => $this->suggestions->address($street, $streetSuggestion, $houseNumber, $options->language()),
             $this->houseNumbers->find($streetKey, $number, $options->limit),
         );
+    }
+
+    /**
+     * The addresses before the other suggestions matching as many words, the number typed before
+     * the numbers starting with it; a stable order otherwise (see suggest(), step 6).
+     *
+     * @param list<RankedSuggestion> $candidates
+     *
+     * @return list<RankedSuggestion>
+     */
+    private static function addressesFirst(array $candidates, string $houseNumber): array
+    {
+        $typed = strtolower($houseNumber);
+        $keys = [];
+        foreach ($candidates as $i => $candidate) {
+            $suggestion = $candidate->suggestion;
+            $tier = 2;
+            if (Kind::Address === $suggestion->kind && null !== $suggestion->houseNumber) {
+                $number = strtolower($suggestion->houseNumber);
+                $isExact = $number === $typed || (!str_contains($typed, '/') && \in_array($typed, explode('/', $number), true));
+                $tier = $isExact ? 0 : 1;
+            }
+            // unknown (a backend not counting the words): as few as possible, so it never jumps ahead
+            $keys[] = [-($candidate->matchingWords ?? 0), $tier, $i];
+        }
+        sort($keys);
+
+        return array_map(static fn (array $key): RankedSuggestion => $candidates[$key[2]], $keys);
     }
 
     /**

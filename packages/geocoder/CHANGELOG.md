@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- With a house number typed, the addresses go first: among the suggestions matching as many words,
+  the addresses with the number typed (itself, or a part of "606/42"), then those with a number
+  starting with it, then the streets and places, each in the order so far. Before, the reranker
+  gathered every street of the same name ("SNP", "Hlavná", "Raková") at the place of the first one,
+  which pushed the house typed ("SNP 794, Belá", "Raková 1782" in a village without streets) behind
+  them and often out of the `$limit`. A suggestion matching fewer words never goes before one
+  matching more ("Hlavná 12 Žilina" keeps the Hlavná of Žilina before a house 12 elsewhere).
+
+### Fixed
+
+- A postcode after the town at the end of a part, when a house number was typed before it, is a
+  postcode, not the house number: "Pod Žiarcom 838, Tvrdošín 02744", "Hlavná 12, Košice 04001",
+  "Stephansplatz 1, Wien 1010" search the number 838, 12, 1. "Wien 1010" (no number before) is still
+  the house number 1010.
+
 ## [0.3.1] - 2026-10-23
 
 ### Added

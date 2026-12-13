@@ -78,6 +78,10 @@ final class QueryParserTest extends TestCase
         yield 'four digits after a street are a house number' => ['Hlavná 1010', 'Hlavná', '1010', null];
         yield 'four digits between a street and a town are a house number' => ['Hlavná 1010 Košice', 'Hlavná Košice', '1010', null];
         yield 'four digits after a town are a house number' => ['Wien 1010', 'Wien', '1010', null];
+        yield 'five digits after the town, a house number before' => ['Pod Žiarcom 838, Tvrdošín 02744', 'Pod Žiarcom Tvrdošín', '838', '02744'];
+        yield 'five digits after the town, no space after the comma' => ['Janka Silana 18,Zilina 01001', 'Janka Silana Zilina', '18', '01001'];
+        yield 'four digits after the town, a house number before' => ['Stephansplatz 1, Wien 1010', 'Stephansplatz Wien', '1', '1010'];
+        yield 'five digits after the town, a conscription number before' => ['Matúškova 1637/15 Dolný Kubín 02601', 'Matúškova Dolný Kubín', '1637/15', '02601'];
         yield 'four digits before a number are no postcode' => ['1010 12', '1010 12', null, null];
         yield 'a postcode alone is searched' => ['040 01', '040 01', null, null];
         yield 'a Polish postcode alone is searched' => ['31-019', '31-019', null, null];

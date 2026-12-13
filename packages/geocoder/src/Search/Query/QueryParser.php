@@ -13,8 +13,11 @@ use Tito10047\Geocoder\Exception\InvalidArgumentException;
  * A postcode is recognized by its format and its place, as the countries of the region write it:
  *  - "040 01" (Slovakia, Czechia: a group of 3 digits and one of 2) and "31-019" (Poland), anywhere;
  *  - "04001", "1010" (4 or 5 digits) right before a word, at the beginning of a part or right after
- *    a house number: "1010 Wien", "Stephansplatz 1, 1010 Wien", "Hlavná 12 04001 Košice". Anywhere
- *    else 4 or 5 digits are a house number ("Hlavná 1010", "Hlavná 1010 Košice").
+ *    a house number: "1010 Wien", "Stephansplatz 1, 1010 Wien", "Hlavná 12 04001 Košice";
+ *  - the same 4 or 5 digits at the end of a part, right after a word, when a house number was typed
+ *    before them: "Pod Žiarcom 838, Tvrdošín 02744", "Stephansplatz 1, Wien 1010" (the town and its
+ *    postcode, the way an address is often copied). Anywhere else 4 or 5 digits are a house number
+ *    ("Hlavná 1010", "Hlavná 1010 Košice", "Wien 1010").
  * It is kept in the text when nothing else but numbers was typed.
  *
  * A country (with a recognizer) is recognized by its whole name, compared without diacritics and
@@ -119,14 +122,19 @@ final readonly class QueryParser implements QueryParserInterface
             return null;
         }
 
+        $houseNumberBefore = false;
         foreach ($parts as $p => $tokens) {
             foreach ($tokens as $i => $token) {
                 $next = $tokens[$i + 1] ?? null;
+                $previous = $tokens[$i - 1] ?? null;
                 $length = match (true) {
                     1 === preg_match(self::POSTCODE_POLISH, $token) => 1,
                     null !== $next && 1 === preg_match(self::POSTCODE_FIRST_GROUP, $token) && 1 === preg_match(self::POSTCODE_SECOND_GROUP, $next) => 2,
                     null !== $next && 1 === preg_match(self::POSTCODE_BEFORE_TOWN, $token) && 1 === preg_match(self::WORD, $next)
-                        && (0 === $i || 1 === preg_match(self::HOUSE_NUMBER, $tokens[$i - 1])) => 1,
+                        && (null === $previous || 1 === preg_match(self::HOUSE_NUMBER, $previous)) => 1,
+                    // the town and its postcode after the street and its number: "Hlavná 12, Košice 04001"
+                    $houseNumberBefore && null === $next && null !== $previous && 1 === preg_match(self::POSTCODE_BEFORE_TOWN, $token)
+                        && 1 === preg_match(self::WORD, $previous) => 1,
                     default => 0,
                 };
                 if ($length > 0) {
@@ -134,6 +142,7 @@ final readonly class QueryParser implements QueryParserInterface
 
                     return implode(' ', \array_slice($tokens, $i, $length));
                 }
+                $houseNumberBefore = $houseNumberBefore || 1 === preg_match(self::HOUSE_NUMBER, $token);
             }
         }
 
