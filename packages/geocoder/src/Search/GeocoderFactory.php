@@ -3,6 +3,8 @@
 namespace Tito10047\Geocoder\Search;
 
 use Meilisearch\Client;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Tito10047\Geocoder\Exception\InvalidArgumentException;
 use Tito10047\Geocoder\HouseNumber\PdoHouseNumberStore;
 use Tito10047\Geocoder\Name\PdoCountryNameSource;
@@ -25,8 +27,9 @@ use Tito10047\Geocoder\Storage\TableNames;
 final class GeocoderFactory
 {
     /**
-     * @param string $indexUid   the Meilisearch index holding the documents
-     * @param int    $maxRankGap see Reranker
+     * @param string          $indexUid   the Meilisearch index holding the documents
+     * @param int             $maxRankGap see Reranker
+     * @param LoggerInterface $logger     told when the optional lookup of the houses by the part of the town fails
      *
      * @throws InvalidArgumentException when a value is invalid
      */
@@ -36,6 +39,7 @@ final class GeocoderFactory
         string $indexUid = 'geo',
         TableNames $tables = new TableNames(),
         int $maxRankGap = Reranker::DEFAULT_MAX_RANK_GAP,
+        LoggerInterface $logger = new NullLogger(),
     ): Geocoder {
         $catalog = new PdoNameCatalog($connection, $tables);
 
@@ -51,6 +55,7 @@ final class GeocoderFactory
             new QueryParser(new CatalogCountryRecognizer(new PdoCountryNameSource($connection, $tables))),
             suburbHouseNumbers: $houseNumbers,
             documents: $backend,
+            logger: $logger,
         );
     }
 

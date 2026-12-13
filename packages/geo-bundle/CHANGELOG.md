@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-13
+
+### Fixed
+
+- The geocoder gets the logger (channel `geo` with MonologBundle): a failure of the lookup of the
+  houses by the part of the town (e.g. a Meilisearch key without `documents.get`) is a warning there
+  and the suggestions are returned without those houses, instead of the whole search failing.
+
+### Changed
+
+- Requires `tito10047/geocoder` ^0.4.1.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added
@@ -162,7 +174,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 First published version. Superseded the same day by 0.2.0, which renamed the configuration key and the commands of the bundle.
 
-[Unreleased]: https://github.com/tito10047/geo-bundle/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/tito10047/geo-bundle/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/tito10047/geo-bundle/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/tito10047/geo-bundle/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/tito10047/geo-bundle/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/tito10047/geo-bundle/compare/v0.2.1...v0.3.0

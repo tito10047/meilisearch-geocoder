@@ -2,8 +2,11 @@
 
 namespace Tito10047\Geocoder\Search;
 
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Tito10047\Geocoder\Document\Document;
 use Tito10047\Geocoder\Document\DocumentKind;
+use Tito10047\Geocoder\Exception\GeocoderUnavailableException;
 use Tito10047\Geocoder\Exception\InvalidArgumentException;
 use Tito10047\Geocoder\HouseNumber\HouseNumber;
 use Tito10047\Geocoder\HouseNumber\HouseNumberStoreInterface;
@@ -43,8 +46,11 @@ use Tito10047\Geocoder\StreetKey;
  *     the street Sídlisko in the part Medvedzie of Tvrdošín): the matching numbers of the houses of
  *     that suburb around it become addresses too, put before that place or street (with a store of
  *     the house numbers by suburb and a source of the street documents; see
- *     HouseNumberSuburbStoreInterface). When neither a street nor such a house is found, the
- *     number is a part of the name ("Praha 11", "Wien 3") and the whole text is searched again;
+ *     HouseNumberSuburbStoreInterface). That lookup only adds addresses: when the store or the
+ *     source of the documents cannot answer (an API key without the action documents.get), the
+ *     failure is logged as a warning and the search goes on as without it. When neither a street
+ *     nor such a house is found, the number is a part of the name ("Praha 11", "Wien 3") and the
+ *     whole text is searched again;
  *  4. every suggestion is named in the requested language (the translations of the document, the
  *     parts of towns, towns, counties and regions from the name catalog), labelled and given how
  *     many words of the searched text (without the house number, the postcode and the country) its
@@ -79,6 +85,7 @@ final readonly class Geocoder implements GeocoderInterface
      * @param HouseNumberSuburbStoreInterface|null $suburbHouseNumbers the house numbers by the part of the town; without it (or the
      *                                                                 documents) the houses are found by their street only
      * @param DocumentSourceInterface|null         $documents          the street documents of the houses found by their suburb
+     * @param LoggerInterface                      $logger             told when the lookup by suburb fails (never with the text searched)
      *
      * @throws InvalidArgumentException when the window is not positive
      */
@@ -93,6 +100,7 @@ final readonly class Geocoder implements GeocoderInterface
         private NameNormalizerInterface $normalizer = new NameNormalizer(),
         private ?HouseNumberSuburbStoreInterface $suburbHouseNumbers = null,
         private ?DocumentSourceInterface $documents = null,
+        private LoggerInterface $logger = new NullLogger(),
     ) {
         if ($rerankWindow < 1) {
             throw new InvalidArgumentException(\sprintf('The rerank window must be positive, %d given.', $rerankWindow));
@@ -101,7 +109,8 @@ final readonly class Geocoder implements GeocoderInterface
     }
 
     /**
-     * @throws InvalidArgumentException when the text is not valid UTF-8
+     * @throws InvalidArgumentException     when the text is not valid UTF-8
+     * @throws GeocoderUnavailableException when the search engine or the database of the house numbers of the streets cannot answer
      */
     public function suggest(string $text, ?SearchOptions $options = null): array
     {
@@ -204,6 +213,11 @@ final readonly class Geocoder implements GeocoderInterface
      * with the number typed: by the index of their hit. An address matched the searched text as the
      * place or street naming its suburb did.
      *
+     * The lookup only adds addresses, so its failure does not fail the search: none of them is
+     * returned, as without the lookup, and the host application is told by a warning carrying the
+     * class of the exception only (its message may hold the name or the number typed). Each search
+     * tries again: a permission added to the key or a database back up is used at once.
+     *
      * @param list<SearchHit> $hits
      *
      * @return array<int, list<RankedSuggestion>>
@@ -214,6 +228,24 @@ final readonly class Geocoder implements GeocoderInterface
             return [];
         }
 
+        try {
+            return $this->lookUpSuburbs($this->suburbHouseNumbers, $this->documents, $hits, $number, $options);
+        } catch (GeocoderUnavailableException $e) {
+            $this->logger->warning('The houses by the part of the town cannot be looked up, the suggestions are returned without them.', ['exception_class' => $e::class]);
+
+            return [];
+        }
+    }
+
+    /**
+     * @param list<SearchHit> $hits
+     *
+     * @return array<int, list<RankedSuggestion>>
+     *
+     * @throws GeocoderUnavailableException when the store or the source of the documents cannot answer
+     */
+    private function lookUpSuburbs(HouseNumberSuburbStoreInterface $suburbHouseNumbers, DocumentSourceInterface $documents, array $hits, string $number, SearchOptions $options): array
+    {
         $language = $options->language();
         $addresses = [];
         $looked = [];
@@ -234,10 +266,10 @@ final readonly class Geocoder implements GeocoderInterface
             }
             $looked[$key] = true;
 
-            foreach ($this->suburbHouseNumbers->findInSuburb($document->name, $number, $document->coordinates, $options->limit) as $houseNumber) {
+            foreach ($suburbHouseNumbers->findInSuburb($document->name, $number, $document->coordinates, $options->limit) as $houseNumber) {
                 $id = $houseNumber->streetKey->documentId();
                 if (!\array_key_exists($id, $streets)) {
-                    $streets[$id] = $this->documents->document($id);
+                    $streets[$id] = $documents->document($id);
                 }
                 $street = $streets[$id];
                 if (!$street instanceof Document) {

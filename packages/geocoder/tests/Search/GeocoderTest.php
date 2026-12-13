@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase;
 use Tito10047\Geocoder\Coordinates;
 use Tito10047\Geocoder\Document\Document;
 use Tito10047\Geocoder\Document\DocumentKind;
+use Tito10047\Geocoder\Exception\GeocoderUnavailableException;
 use Tito10047\Geocoder\Exception\InvalidArgumentException;
 use Tito10047\Geocoder\HouseNumber\HouseNumber;
 use Tito10047\Geocoder\HouseNumber\PdoHouseNumberStore;
@@ -31,7 +32,9 @@ use Tito10047\Geocoder\Tests\Fake\FakeCountryRecognizer;
 use Tito10047\Geocoder\Tests\Fake\FakeHouseNumberStore;
 use Tito10047\Geocoder\Tests\Fake\FakeNameCatalog;
 use Tito10047\Geocoder\Tests\Fake\FakeSearchBackend;
+use Tito10047\Geocoder\Tests\Fake\RecordingLogger;
 use Tito10047\Geocoder\Tests\Fake\ReversingReranker;
+use Tito10047\Geocoder\Tests\Fake\Unavailable;
 
 final class GeocoderTest extends TestCase
 {
@@ -795,6 +798,80 @@ final class GeocoderTest extends TestCase
         $this->suburbGeocoder($this->medvedzie(), $houseNumbers)->suggest('Medvedzie');
 
         $this->assertSame([], $houseNumbers->suburbLookups);
+    }
+
+    /**
+     * The lookup by suburb only adds addresses: when the street documents cannot be read (an API
+     * key without documents.get) or the database cannot answer, the suggestions are those of a
+     * geocoder without it, and the host application is told without the text searched.
+     */
+    #[DataProvider('provideUnavailableSuburbLookups')]
+    public function testKeepsTheSuggestionsWhenTheLookupBySuburbFails(bool $storeFails): void
+    {
+        $backend = $this->medvedzie();
+        $houseNumbers = $this->medvedzieHouses();
+        $unavailable = new Unavailable();
+        $logger = new RecordingLogger();
+        $catalog = new FakeNameCatalog(self::TRANSLATIONS);
+        $geocoder = new Geocoder(
+            $backend,
+            $houseNumbers,
+            $catalog,
+            new Reranker(),
+            new LabelFormatter($catalog),
+            suburbHouseNumbers: $storeFails ? $unavailable : $houseNumbers,
+            documents: $storeFails ? $backend : $unavailable,
+            logger: $logger,
+        );
+        $options = new SearchOptions(limit: 6, preferredCountry: 'SK');
+
+        $suggestions = $geocoder->suggest('Medvedzie 126/7', $options);
+
+        $this->assertSame($this->ids($this->geocoder($this->medvedzie(), $this->medvedzieHouses())->suggest('Medvedzie 126/7', $options)), $this->ids($suggestions));
+        $this->assertNotSame([], $suggestions);
+        // the first failure ends the lookup: no more failing calls in the same search
+        $this->assertSame(1, $unavailable->calls);
+        $this->assertSame(['warning'], $logger->levels());
+        $this->assertSame(['exception_class' => GeocoderUnavailableException::class], $logger->records[0]['context']);
+        $this->assertStringNotContainsString('Medvedzie', $logger->records[0]['message']);
+        $this->assertStringNotContainsString('126', $logger->records[0]['message']);
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function provideUnavailableSuburbLookups(): iterable
+    {
+        yield 'street documents' => [false];
+        yield 'house numbers by suburb' => [true];
+    }
+
+    public function testSearchesTheWholeTextWhenTheLookupBySuburbFailsWithoutAStreet(): void
+    {
+        $backend = new FakeSearchBackend([Documents::create('R1', 'Praha 11', 'CZ', type: 'suburb')]);
+        $catalog = new FakeNameCatalog(self::TRANSLATIONS);
+        $unavailable = new Unavailable();
+
+        $suggestions = (new Geocoder($backend, new FakeHouseNumberStore(), $catalog, new Reranker(), new LabelFormatter($catalog), suburbHouseNumbers: $unavailable, documents: $backend))->suggest('Praha 11');
+
+        $this->assertSame(['Praha', 'Praha 11'], array_map(static fn (BackendQuery $query): string => $query->text, $backend->queries));
+        $this->assertSame(['R1'], $this->ids($suggestions));
+    }
+
+    public function testDoesNotHideAFailureOfTheSearch(): void
+    {
+        $catalog = new FakeNameCatalog(self::TRANSLATIONS);
+        $unavailable = new Unavailable();
+        $logger = new RecordingLogger();
+        $geocoder = new Geocoder($unavailable, $this->medvedzieHouses(), $catalog, new Reranker(), new LabelFormatter($catalog), suburbHouseNumbers: $this->medvedzieHouses(), documents: $unavailable, logger: $logger);
+
+        $this->expectException(GeocoderUnavailableException::class);
+
+        try {
+            $geocoder->suggest('Medvedzie 126/7');
+        } finally {
+            $this->assertSame([], $logger->records);
+        }
     }
 
     private function medvedzie(): FakeSearchBackend

@@ -158,7 +158,11 @@ return static function (ContainerConfigurator $container): void {
                 // the houses written with the part of the town instead of the street ("Medvedzie 126/7")
                 service('geo.geocoder.house_number_store'),
                 service('geo.geocoder.search_backend'),
+                // told when that lookup fails: the suggestions are returned without it (the last argument:
+                // without a logger it is left out and the geocoder logs nothing)
+                service('logger')->ignoreOnInvalid(),
             ])
+            ->tag('monolog.logger', ['channel' => 'geo'])
         ->set('geo.geocoder', GeocoderInterface::class)
             ->factory(GeocoderServiceFactory::geocoder(...))
             ->args([abstract_arg('url'), service_closure('geo.geocoder.configured')])

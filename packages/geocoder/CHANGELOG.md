@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-13
+
+### Fixed
+
+- A failure of the lookup of the houses by the part of the town no longer fails the whole search.
+  The lookup only adds addresses, yet when the source of the street documents could not answer
+  (a Meilisearch API key without the action `documents.get`: "The provided API key is invalid") or
+  the house numbers by suburb could not be read, `Geocoder::suggest()` threw and nothing was
+  suggested for "Medvedzie 126/7". Now the suggestions are returned as without the lookup, and the
+  failure is logged as a warning carrying the class of the exception only (never the text
+  searched). Each search tries again. A failure of the search itself still throws
+  `GeocoderUnavailableException`.
+
+### Added
+
+- `Geocoder` takes an optional PSR-3 `$logger` (last argument), and so does
+  `GeocoderFactory::create()`.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added
@@ -229,7 +247,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 First published version, superseded the same day by 0.2.0.
 
-[Unreleased]: https://github.com/tito10047/geocoder/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/tito10047/geocoder/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/tito10047/geocoder/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/tito10047/geocoder/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/tito10047/geocoder/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/tito10047/geocoder/compare/v0.2.0...v0.3.0
